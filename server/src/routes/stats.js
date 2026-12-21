@@ -1,5 +1,4 @@
 import express from 'express';
-import db from '../db.js';
 import { asyncHandler, badRequest } from '../lib/http.js';
 import { authRequired } from '../middleware/auth.js';
 import { isValidDateStr } from '../lib/dates.js';
@@ -22,7 +21,7 @@ router.get(
   asyncHandler(async (req, res) => {
     const date = req.query.date;
     if (!isValidDateStr(date)) throw badRequest('Please provide a valid date.');
-    res.json({ stats: getDayStats(req.user.id, date) });
+    res.json({ stats: await getDayStats(req.user.id, date) });
   })
 );
 
@@ -30,7 +29,7 @@ router.get(
   '/month',
   asyncHandler(async (req, res) => {
     const { year, month } = parseYM(req.query);
-    res.json({ stats: getMonthStats(req.user.id, year, month) });
+    res.json({ stats: await getMonthStats(req.user.id, year, month) });
   })
 );
 
@@ -38,8 +37,10 @@ router.get(
   '/combined',
   asyncHandler(async (req, res) => {
     const { year, month } = parseYM(req.query);
-    const discipline = getMonthStats(req.user.id, year, month);
-    const finance = getMonthFinanceSummary(req.user.id, year, month);
+    const [discipline, finance] = await Promise.all([
+      getMonthStats(req.user.id, year, month),
+      getMonthFinanceSummary(req.user.id, year, month),
+    ]);
     res.json({ discipline, finance });
   })
 );

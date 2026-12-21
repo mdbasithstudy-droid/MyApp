@@ -1,4 +1,4 @@
-# Zenith — Personal Life, Discipline & Money Tracker
+# Moneypline — Personal Life, Discipline & Money Tracker
 
 A full-stack personal management app that combines a daily routine / discipline tracker
 with an optional attendance system and a monthly money tracker — all in one place.
@@ -11,6 +11,7 @@ with an optional attendance system and a monthly money tracker — all in one pl
 
 **Discipline**
 - Splash screen with authentication (register / login / logout)
+- Email OTP verification during registration (6-digit code, 5-minute expiry)
 - Daily dashboard with a large circular discipline score
 - Monthly calendar with colour **and icon** indicators for each day (accessible)
 - Select any date to view / check off its activities
@@ -53,12 +54,13 @@ with an optional attendance system and a monthly money tracker — all in one pl
 |----------|------------|
 | Frontend | React 18 + TypeScript + Vite, React Router, Recharts, Lucide icons |
 | Backend  | Node.js + Express, JWT auth, bcrypt password hashing |
-| Database | SQLite via Node's built-in `node:sqlite` (persistent file DB, no native build) |
+| Database | Firebase Cloud Firestore via the Firebase Admin SDK (server-side) |
 
-> **Note on Firebase:** the brief preferred Firebase. This build uses a persistent
-> server-side SQLite database instead so it runs end-to-end out of the box with no external
-> account or credentials. The API layer is cleanly separated, so swapping the storage layer
-> for Firestore later only touches `server/src/routes` and `server/src/services`.
+> **Note on Firestore:** all persistent data lives in Cloud Firestore under
+> `users/{uid}` subcollections. The backend talks to Firestore with the Admin SDK
+> (verifying JWT + ownership on every request); the browser never touches Firestore
+> directly. This works on Vercel's serverless runtime with no local filesystem. The
+> Spark (free) plan is sufficient — no Cloud Functions or Storage are used.
 
 ---
 
@@ -69,8 +71,11 @@ MyApp/
 ├── server/
 │   └── src/
 │       ├── index.js              # Express app, static client hosting, error handler
-│       ├── db.js                 # SQLite schema + connection
-│       ├── middleware/auth.js    # JWT verification
+│       ├── firebase.js           # Firebase Admin SDK init (env-var credentials)
+│       ├── store.js              # Firestore collection refs + shared helpers
+│       ├── otp.js                # OTP generation + HMAC hashing
+│       ├── email.js              # OTP email delivery (Resend / SMTP)
+│       ├── middleware/auth.js    # JWT verification + user lookup
 │       ├── lib/                  # date + recurrence + http helpers
 │       ├── services/             # occurrences, stats, finance business logic
 │       └── routes/               # auth, activities, occurrences, categories,
@@ -87,13 +92,15 @@ MyApp/
         └── styles/global.css     # design system (light + dark, responsive)
 ```
 
-`server/data/tracker.db` is created automatically on first run (git-ignored).
+Firestore collections: `users/{uid}` plus subcollections `settings`, `activities`,
+`occurrences`, `categories`, `expenses`, `monthlyFinance` and `meta`, plus the
+top-level `otpVerifications` collection for pending sign-ups. See `firestore.rules`.
 
 ---
 
 ## Getting started
 
-Requirements: **Node.js 22+** (uses the built-in `node:sqlite` module; tested on Node 24).
+Requirements: **Node.js 20+** and a Firebase project with Cloud Firestore enabled.
 
 ```bash
 # 1. install dependencies
@@ -114,15 +121,25 @@ npm start              # serves API + built client on http://localhost:4000
 
 ### Environment
 
-Copy `server/.env.example` if you want to customise. The server reads:
+Copy `server/.env.example` to `server/.env` and fill it in — the server loads
+`server/.env` automatically on startup (no extra tooling needed). The server reads:
 
-| Variable     | Default                    | Purpose |
-|--------------|----------------------------|---------|
-| `PORT`       | `4000`                     | HTTP port |
-| `JWT_SECRET` | dev fallback (set in prod) | Token signing secret |
-| `DB_PATH`    | `server/data/tracker.db`   | SQLite file location |
+| Variable                  | Purpose |
+|---------------------------|---------|
+| `PORT`                    | HTTP port (local dev) |
+| `JWT_SECRET`              | Token signing secret — set a strong value in production |
+| `FIREBASE_SERVICE_ACCOUNT`| Full service-account JSON (recommended, single var) |
+| `FIREBASE_PROJECT_ID` / `FIREBASE_CLIENT_EMAIL` / `FIREBASE_PRIVATE_KEY` | Alternative to the JSON blob |
+| `FIRESTORE_EMULATOR_HOST` | Optional, for local emulator testing without credentials |
+| `RESEND_API_KEY` + `EMAIL_FROM` | Resend email API for OTP delivery (free: 3,000/mo, 100/day) |
+| `SMTP_HOST` / `SMTP_PORT` / `SMTP_SECURE` / `SMTP_USER` / `SMTP_PASS` / `SMTP_FROM` | Alternative SMTP provider for OTP delivery (e.g. Gmail app password) |
+| `OTP_SECRET` | Optional key for hashing OTPs (defaults to `JWT_SECRET`) |
 
-> In production always set a strong `JWT_SECRET`.
+> The Firebase **web** config (apiKey/appId) is not needed by the backend; the Admin
+> service-account credentials are private and must never be exposed to the client.
+> In production `JWT_SECRET` is required (no insecure fallback is used). Registration
+> OTP emails require either `RESEND_API_KEY` or `SMTP_*`; if neither is set the API
+> reports the missing configuration instead of pretending the email was sent.
 
 ---
 
@@ -149,6 +166,8 @@ service, which is a natural next step.
 ## Security
 
 - Passwords hashed with bcrypt.
-- JWT bearer tokens (30-day expiry).
-- Every data route is scoped by the authenticated `userId`; ownership is enforced in SQL.
+- JWT bearer tokens (30-day expiry); `JWT_SECRET` is mandatory in production.
+- Registration email OTP: 6-digit code, HMAC-hashed at rest, 5-minute expiry, max 5 attempts, limited resends, single-use (transactional consume).
+- Rate limiting on auth endpoints; OTP hashes and password hashes are never returned in API responses.
+- Every data route is scoped by the authenticated `userId`; ownership is enforced in the backend. Firestore Security Rules deny all direct client access (`firestore.rules`).
 - Error middleware returns friendly messages and never leaks database internals.

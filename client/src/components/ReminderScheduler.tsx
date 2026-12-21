@@ -5,7 +5,7 @@ import { useToast } from '../context/ToastContext';
 import { pad, todayStr } from '../lib/date';
 
 function notifiedKey(date: string, activityId: string) {
-  return `zenith_notified_${date}_${activityId}`;
+  return `moneypline_notified_${date}_${activityId}`;
 }
 
 /**
@@ -47,7 +47,7 @@ export default function ReminderScheduler() {
           const label = `${pad(hh)}:${pad(mm)}`;
 
           if ('Notification' in window && Notification.permission === 'granted') {
-            new Notification('Zenith', { body, icon: '/logo.svg', tag: key });
+            new Notification('Moneypline', { body, icon: '/logo.svg', tag: key });
           } else {
             showToast(`⏰ ${body}`, 'info');
           }

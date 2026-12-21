@@ -11,7 +11,7 @@ export function AuthShell({ children }: { children: React.ReactNode }) {
         <div className="auth-aside-content">
           <div className="auth-brand">
             <img src="/logo.svg" alt="" />
-            <span>Zenith</span>
+            <span>Moneypline</span>
           </div>
           <h1>Manage your time. Build discipline. Understand your spending.</h1>
           <p className="auth-quote">One calm place for your daily routine, attendance and personal money.</p>

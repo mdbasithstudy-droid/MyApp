@@ -1,15 +1,14 @@
-import db from '../db.js';
+import { userSub, docData } from '../store.js';
 import { occursOn, parseDays, describeRecurrence } from '../lib/recurrence.js';
 import { eachDate, isValidDateStr, todayStr } from '../lib/dates.js';
 import { badRequest, notFound } from '../lib/http.js';
 
-export function getActiveActivities(userId) {
-  return db
-    .prepare('SELECT * FROM activities WHERE user_id = ? AND active = 1 ORDER BY time ASC')
-    .all(userId);
+export async function getActiveActivities(userId) {
+  const snap = await userSub(userId, 'activities').where('active', '==', true).get();
+  return snap.docs.map(docData);
 }
 
-function mapActivity(a) {
+export function mapActivity(a) {
   return {
     ...a,
     recurrence_days: parseDays(a.recurrence_days),
@@ -19,15 +18,13 @@ function mapActivity(a) {
   };
 }
 
-export { mapActivity };
-
-export function getOccurrencesForDate(userId, dateStr) {
+export async function getOccurrencesForDate(userId, dateStr) {
   if (!isValidDateStr(dateStr)) throw badRequest('Please provide a valid date.');
-  const activities = getActiveActivities(userId);
-  const rows = db
-    .prepare('SELECT * FROM activity_occurrences WHERE user_id = ? AND date = ?')
-    .all(userId, dateStr);
-  const rowByActivity = new Map(rows.map((r) => [r.activity_id, r]));
+  const [activities, occSnap] = await Promise.all([
+    getActiveActivities(userId),
+    userSub(userId, 'occurrences').where('date', '==', dateStr).get(),
+  ]);
+  const rowByActivity = new Map(occSnap.docs.map((d) => [d.data().activity_id, d.data()]));
 
   const result = [];
   for (const a of activities) {
@@ -55,13 +52,21 @@ export function getOccurrencesForDate(userId, dateStr) {
   return result;
 }
 
+/**
+ * Fetch the active activities and the occurrence rows for a date range once,
+ * so callers (summary + stats) can reuse them without extra Firestore reads.
+ */
+export async function loadRangeData(userId, start, end) {
+  const [activities, occSnap] = await Promise.all([
+    getActiveActivities(userId),
+    userSub(userId, 'occurrences').where('date', '>=', start).where('date', '<=', end).get(),
+  ]);
+  const occRows = occSnap.docs.map((d) => d.data());
+  return { activities, occRows };
+}
+
 /** Per-day totals for a date range: [{date,total,completed,hasActivities}] */
-export function getSummaryForRange(userId, start, end) {
-  if (!isValidDateStr(start) || !isValidDateStr(end)) throw badRequest('Please provide a valid date range.');
-  const activities = getActiveActivities(userId);
-  const occRows = db
-    .prepare('SELECT * FROM activity_occurrences WHERE user_id = ? AND date >= ? AND date <= ?')
-    .all(userId, start, end);
+export function buildSummary(activities, occRows, start, end) {
   const occMap = new Map(occRows.map((r) => [`${r.activity_id}|${r.date}`, r]));
 
   const summary = [];
@@ -80,29 +85,36 @@ export function getSummaryForRange(userId, start, end) {
   return summary;
 }
 
-export function getActivityOrThrow(userId, activityId) {
-  const a = db.prepare('SELECT * FROM activities WHERE id = ? AND user_id = ?').get(activityId, userId);
-  if (!a) throw notFound('Activity not found.');
-  return a;
+export async function getSummaryForRange(userId, start, end) {
+  if (!isValidDateStr(start) || !isValidDateStr(end)) throw badRequest('Please provide a valid date range.');
+  const { activities, occRows } = await loadRangeData(userId, start, end);
+  return buildSummary(activities, occRows, start, end);
 }
 
-export function setOccurrence(userId, activityId, dateStr, patch) {
-  const activity = getActivityOrThrow(userId, activityId);
+export async function getActivityOrThrow(userId, activityId) {
+  const snap = await userSub(userId, 'activities').doc(activityId).get();
+  if (!snap.exists) throw notFound('Activity not found.');
+  return docData(snap);
+}
+
+export async function setOccurrence(userId, activityId, dateStr, patch) {
+  const activity = await getActivityOrThrow(userId, activityId);
   if (!isValidDateStr(dateStr)) throw badRequest('Please provide a valid date.');
   if (!occursOn(activity, dateStr)) throw badRequest('This activity is not scheduled on that date.');
 
-  const existing = db
-    .prepare('SELECT * FROM activity_occurrences WHERE activity_id = ? AND date = ?')
-    .get(activityId, dateStr);
+  // Deterministic document id preserves the UNIQUE(activity_id, date) guarantee.
+  const ref = userSub(userId, 'occurrences').doc(`${activityId}_${dateStr}`);
+  const existingSnap = await ref.get();
+  const existing = existingSnap.exists ? existingSnap.data() : null;
 
-  let completed = existing ? existing.completed : 0;
+  let completed = existing ? !!existing.completed : false;
   let status = existing ? existing.status : null;
   let notes = existing ? existing.notes : '';
-  if (patch.completed !== undefined) completed = patch.completed ? 1 : 0;
+  if (patch.completed !== undefined) completed = !!patch.completed;
   if (patch.status !== undefined) {
     status = patch.status === 'present' || patch.status === 'absent' ? patch.status : null;
-    if (status === 'present') completed = 1;
-    if (status === 'absent') completed = 0;
+    if (status === 'present') completed = true;
+    if (status === 'absent') completed = false;
   }
   // Keep attendance completion in sync.
   if (activity.activity_type === 'attendance' && patch.completed !== undefined && patch.status === undefined) {
@@ -110,36 +122,35 @@ export function setOccurrence(userId, activityId, dateStr, patch) {
   }
   if (patch.notes !== undefined) notes = String(patch.notes).slice(0, 1000);
 
-  const completedAt = completed ? existing?.completed_at || new Date().toISOString() : null;
-  const id = existing?.id || crypto.randomUUID();
+  const completedAt = completed ? (existing && existing.completed_at) || new Date().toISOString() : null;
 
-  db.prepare(
-    `INSERT INTO activity_occurrences (id, activity_id, user_id, date, completed, completed_at, status, notes, skipped)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0)
-     ON CONFLICT(activity_id, date) DO UPDATE SET
-       completed = excluded.completed,
-       completed_at = excluded.completed_at,
-       status = excluded.status,
-       notes = excluded.notes,
-       skipped = 0`
-  ).run(id, activityId, userId, dateStr, completed, completedAt, status, notes);
+  await ref.set({
+    activity_id: activityId,
+    date: dateStr,
+    completed,
+    completed_at: completedAt,
+    status,
+    notes,
+    skipped: false,
+  });
 
-  return getOccurrencesForDate(userId, dateStr).find((o) => o.activityId === activityId);
+  const list = await getOccurrencesForDate(userId, dateStr);
+  return list.find((o) => o.activityId === activityId);
 }
 
-/** Mark a single occurrence of a recurring activity as skipped (deleted). */
-export function skipOccurrence(userId, activityId, dateStr) {
-  getActivityOrThrow(userId, activityId);
+/** Mark a single occurrence of a recurring activity as skipped (removed). */
+export async function skipOccurrence(userId, activityId, dateStr) {
+  await getActivityOrThrow(userId, activityId);
   if (!isValidDateStr(dateStr)) throw badRequest('Please provide a valid date.');
-  const existing = db
-    .prepare('SELECT * FROM activity_occurrences WHERE activity_id = ? AND date = ?')
-    .get(activityId, dateStr);
-  const id = existing?.id || crypto.randomUUID();
-  db.prepare(
-    `INSERT INTO activity_occurrences (id, activity_id, user_id, date, completed, completed_at, status, notes, skipped)
-     VALUES (?, ?, ?, ?, 0, NULL, NULL, '', 1)
-     ON CONFLICT(activity_id, date) DO UPDATE SET completed = 0, completed_at = NULL, skipped = 1`
-  ).run(id, activityId, userId, dateStr);
+  await userSub(userId, 'occurrences').doc(`${activityId}_${dateStr}`).set({
+    activity_id: activityId,
+    date: dateStr,
+    completed: false,
+    completed_at: null,
+    status: null,
+    notes: '',
+    skipped: true,
+  });
   return { success: true };
 }
 

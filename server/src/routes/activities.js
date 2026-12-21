@@ -1,6 +1,7 @@
 import express from 'express';
-import db from '../db.js';
-import { asyncHandler, badRequest, notFound } from '../lib/http.js';
+import { randomUUID } from 'node:crypto';
+import { userSub, docData, batchDeleteDocs } from '../store.js';
+import { asyncHandler, badRequest } from '../lib/http.js';
 import { authRequired } from '../middleware/auth.js';
 import { isValidDateStr, isValidTime } from '../lib/dates.js';
 import { RECURRENCE_TYPES, parseDays } from '../lib/recurrence.js';
@@ -22,7 +23,7 @@ function validateActivityPayload(body) {
     if (!recurrenceDays.length) throw badRequest('Please pick at least one day for a custom repeat.');
   }
   if (!isValidDateStr(body.startDate)) throw badRequest('Please choose a valid start date.');
-  let endDate = body.endDate || null;
+  const endDate = body.endDate || null;
   if (endDate) {
     if (!isValidDateStr(endDate)) throw badRequest('Please choose a valid end date.');
     if (endDate < body.startDate) throw badRequest('End date cannot be before the start date.');
@@ -39,20 +40,37 @@ function validateActivityPayload(body) {
     activityType,
     category: (body.category || 'Other').trim() || 'Other',
     recurrenceType,
-    recurrenceDays: JSON.stringify(recurrenceDays),
+    recurrenceDays,
     startDate: body.startDate,
     endDate,
-    reminderEnabled: reminderEnabled ? 1 : 0,
+    reminderEnabled,
     reminderMinutesBefore,
+  };
+}
+
+function activityFields(v) {
+  return {
+    title: v.title,
+    description: v.description,
+    time: v.time,
+    activity_type: v.activityType,
+    category: v.category,
+    recurrence_type: v.recurrenceType,
+    recurrence_days: v.recurrenceDays,
+    start_date: v.startDate,
+    end_date: v.endDate,
+    reminder_enabled: v.reminderEnabled,
+    reminder_minutes_before: v.reminderMinutesBefore,
   };
 }
 
 router.get(
   '/',
   asyncHandler(async (req, res) => {
-    const rows = db
-      .prepare('SELECT * FROM activities WHERE user_id = ? AND active = 1 ORDER BY time ASC')
-      .all(req.user.id);
+    const snap = await userSub(req.user.id, 'activities').where('active', '==', true).get();
+    const rows = snap.docs
+      .map(docData)
+      .sort((a, b) => String(a.time).localeCompare(String(b.time)));
     res.json({ activities: rows.map(mapActivity) });
   })
 );
@@ -61,81 +79,45 @@ router.post(
   '/',
   asyncHandler(async (req, res) => {
     const v = validateActivityPayload(req.body || {});
-    const id = crypto.randomUUID();
+    const id = randomUUID();
     const now = new Date().toISOString();
-    db.prepare(
-      `INSERT INTO activities
-       (id, user_id, title, description, time, activity_type, category, recurrence_type,
-        recurrence_days, start_date, end_date, reminder_enabled, reminder_minutes_before, active, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`
-    ).run(
-      id,
-      req.user.id,
-      v.title,
-      v.description,
-      v.time,
-      v.activityType,
-      v.category,
-      v.recurrenceType,
-      v.recurrenceDays,
-      v.startDate,
-      v.endDate,
-      v.reminderEnabled,
-      v.reminderMinutesBefore,
-      now,
-      now
-    );
-    const row = getActivityOrThrow(req.user.id, id);
-    res.status(201).json({ activity: mapActivity(row) });
+    const data = { ...activityFields(v), active: true, created_at: now, updated_at: now };
+    await userSub(req.user.id, 'activities').doc(id).set(data);
+    res.status(201).json({ activity: mapActivity({ id, ...data }) });
   })
 );
 
 router.put(
   '/:id',
   asyncHandler(async (req, res) => {
-    getActivityOrThrow(req.user.id, req.params.id);
+    await getActivityOrThrow(req.user.id, req.params.id);
     const v = validateActivityPayload(req.body || {});
-    db.prepare(
-      `UPDATE activities SET title = ?, description = ?, time = ?, activity_type = ?, category = ?,
-        recurrence_type = ?, recurrence_days = ?, start_date = ?, end_date = ?, reminder_enabled = ?,
-        reminder_minutes_before = ?, updated_at = ? WHERE id = ? AND user_id = ?`
-    ).run(
-      v.title,
-      v.description,
-      v.time,
-      v.activityType,
-      v.category,
-      v.recurrenceType,
-      v.recurrenceDays,
-      v.startDate,
-      v.endDate,
-      v.reminderEnabled,
-      v.reminderMinutesBefore,
-      new Date().toISOString(),
-      req.params.id,
-      req.user.id
-    );
-    const row = getActivityOrThrow(req.user.id, req.params.id);
+    await userSub(req.user.id, 'activities')
+      .doc(req.params.id)
+      .update({ ...activityFields(v), updated_at: new Date().toISOString() });
+    const row = await getActivityOrThrow(req.user.id, req.params.id);
     res.json({ activity: mapActivity(row) });
   })
 );
 
-// Delete entire activity (and its completion history)
+// Delete entire activity and its completion history (manual cascade).
 router.delete(
   '/:id',
   asyncHandler(async (req, res) => {
-    getActivityOrThrow(req.user.id, req.params.id);
-    db.prepare('DELETE FROM activities WHERE id = ? AND user_id = ?').run(req.params.id, req.user.id);
+    await getActivityOrThrow(req.user.id, req.params.id);
+    await userSub(req.user.id, 'activities').doc(req.params.id).delete();
+    const occSnap = await userSub(req.user.id, 'occurrences').where('activity_id', '==', req.params.id).get();
+    await batchDeleteDocs(occSnap.docs);
     res.json({ success: true });
   })
 );
 
-// Delete a single occurrence of a recurring activity
+// Delete a single occurrence of a recurring activity.
 router.post(
   '/:id/skip',
   asyncHandler(async (req, res) => {
     const { date } = req.body || {};
-    const out = skipOccurrence(req.user.id, req.params.id, date);
+    const out = await skipOccurrence(req.user.id, req.params.id, date);
     res.json(out);
   })
 );

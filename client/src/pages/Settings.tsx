@@ -172,7 +172,7 @@ export default function Settings() {
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = `zenith-export-${new Date().toISOString().slice(0, 10)}.json`;
+      a.download = `moneypline-export-${new Date().toISOString().slice(0, 10)}.json`;
       a.click();
       URL.revokeObjectURL(url);
       showToast('Your data has been exported.', 'success');
@@ -251,7 +251,7 @@ export default function Settings() {
 
         <Card className="settings-card">
           <h2 className="settings-title">Appearance</h2>
-          <p className="settings-desc">Choose how Zenith looks to you.</p>
+          <p className="settings-desc">Choose how Moneypline looks to you.</p>
           <SegmentedControl
             value={mode}
             onChange={(v) => changeTheme(v as ThemeMode)}

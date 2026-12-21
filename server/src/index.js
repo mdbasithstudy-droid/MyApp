@@ -1,3 +1,4 @@
+import './env.js';
 import express from 'express';
 import cors from 'cors';
 import path from 'node:path';
@@ -32,7 +33,7 @@ app.use('/api/settings', settingsRoutes);
 
 app.use('/api', (req, res) => res.status(404).json({ error: 'Endpoint not found.' }));
 
-// Serve the built client in production if it exists.
+// Serve the built client in production if it exists (local single-server run).
 const clientDist = path.join(__dirname, '..', '..', 'client', 'dist');
 if (fs.existsSync(clientDist)) {
   app.use(express.static(clientDist));
@@ -49,7 +50,13 @@ app.use((err, req, res, next) => {
   return res.status(500).json({ error: 'Something went wrong. Please try again.' });
 });
 
-const PORT = process.env.PORT || 4000;
-app.listen(PORT, () => {
-  console.log(`API server listening on http://localhost:${PORT}`);
-});
+// Export the app for serverless platforms (Vercel) and local embeddings.
+export default app;
+
+// On Vercel the platform provides the HTTP listener; only listen for local dev.
+if (!process.env.VERCEL) {
+  const PORT = process.env.PORT || 4000;
+  app.listen(PORT, () => {
+    console.log(`API server listening on http://localhost:${PORT}`);
+  });
+}

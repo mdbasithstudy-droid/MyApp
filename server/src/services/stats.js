@@ -1,5 +1,4 @@
-import db from '../db.js';
-import { getSummaryForRange, getActiveActivities } from './occurrences.js';
+import { loadRangeData, buildSummary, getSummaryForRange } from './occurrences.js';
 import { occursOn } from '../lib/recurrence.js';
 import { monthRange, eachDate, startOfWeek, daysInMonth } from '../lib/dates.js';
 
@@ -16,9 +15,11 @@ function weekKey(date) {
   return startOfWeek(date, 1);
 }
 
-export function getMonthStats(userId, year, month) {
+export async function getMonthStats(userId, year, month) {
   const { start, end } = monthRange(year, month);
-  const summary = getSummaryForRange(userId, start, end);
+  // Fetch activities + occurrence rows once and reuse them for both summaries.
+  const { activities, occRows } = await loadRangeData(userId, start, end);
+  const summary = buildSummary(activities, occRows, start, end);
 
   let totalScheduled = 0;
   let totalCompleted = 0;
@@ -68,12 +69,7 @@ export function getMonthStats(userId, year, month) {
   }
 
   // Attendance (only attendance-type activities)
-  const attendanceActivities = getActiveActivities(userId).filter(
-    (a) => a.activity_type === 'attendance'
-  );
-  const occRows = db
-    .prepare('SELECT * FROM activity_occurrences WHERE user_id = ? AND date >= ? AND date <= ?')
-    .all(userId, start, end);
+  const attendanceActivities = activities.filter((a) => a.activity_type === 'attendance');
   const occMap = new Map(occRows.map((r) => [`${r.activity_id}|${r.date}`, r]));
 
   let presentTotal = 0;
@@ -125,8 +121,8 @@ export function getMonthStats(userId, year, month) {
   };
 }
 
-export function getDayStats(userId, date) {
-  const summary = getSummaryForRange(userId, date, date)[0];
+export async function getDayStats(userId, date) {
+  const summary = (await getSummaryForRange(userId, date, date))[0];
   return {
     date,
     total: summary.total,

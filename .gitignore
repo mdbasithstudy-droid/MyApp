@@ -1,7 +1,17 @@
 node_modules/
 dist/
 *.log
+# Legacy SQLite files (kept ignored so local backups are never committed)
 server/data/*.db
 server/data/*.db-*
+server/backups/
+# Firebase / secrets — never commit credentials
 .env
+.env.*
+!.env.example
+*serviceAccount*.json
+firebase-service-account*.json
+server/keys/
+server/secrets/
+.firebase/
 .DS_Store

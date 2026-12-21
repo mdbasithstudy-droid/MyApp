@@ -17,7 +17,7 @@ router.get(
   asyncHandler(async (req, res) => {
     const date = req.query.date;
     if (!isValidDateStr(date)) throw badRequest('Please provide a valid date.');
-    res.json({ date, occurrences: getOccurrencesForDate(req.user.id, date) });
+    res.json({ date, occurrences: await getOccurrencesForDate(req.user.id, date) });
   })
 );
 
@@ -28,7 +28,7 @@ router.get(
     const { start, end } = req.query;
     if (!isValidDateStr(start) || !isValidDateStr(end))
       throw badRequest('Please provide a valid date range.');
-    res.json({ summary: getSummaryForRange(req.user.id, start, end) });
+    res.json({ summary: await getSummaryForRange(req.user.id, start, end) });
   })
 );
 
@@ -39,7 +39,7 @@ router.patch(
     const { activityId, date, completed, status, notes } = req.body || {};
     if (!activityId) throw badRequest('Missing activity.');
     if (!isValidDateStr(date)) throw badRequest('Please provide a valid date.');
-    const occurrence = setOccurrence(req.user.id, activityId, date, { completed, status, notes });
+    const occurrence = await setOccurrence(req.user.id, activityId, date, { completed, status, notes });
     res.json({ occurrence });
   })
 );

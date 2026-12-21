@@ -1,5 +1,5 @@
 /* ============================================================
-   Zenith — Design System
+   Moneypline — Design System
    ============================================================ */
 :root {
   --bg: #f4f5fa;
@@ -782,6 +782,27 @@ input[type='time'] {
 }
 .auth-switch a {
   font-weight: 700;
+}
+.otp-input {
+  text-align: center;
+  font-size: 20px;
+  font-weight: 700;
+  letter-spacing: 0.35em;
+}
+.otp-actions {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  margin-top: -4px;
+}
+.otp-actions .link-btn:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+.form-info {
+  color: var(--text-muted);
+  font-size: 13px;
 }
 
 /* ---------- App shell ---------- */

@@ -12,7 +12,10 @@ export interface User {
   id: string;
   name: string;
   email: string;
+  emailVerified?: boolean;
   createdAt?: string;
+  updatedAt?: string;
+  lastLoginAt?: string;
   settings: UserSettings | null;
 }
 

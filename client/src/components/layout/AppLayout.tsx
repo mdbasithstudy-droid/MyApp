@@ -16,7 +16,7 @@ function Brand() {
     <div className="brand">
       <img src="/logo.svg" alt="" className="brand-logo" />
       <div>
-        <div className="brand-name">Zenith</div>
+        <div className="brand-name">Moneypline</div>
         <div className="brand-tag">Discipline &amp; Money</div>
       </div>
     </div>

@@ -10,7 +10,7 @@ import type {
   User,
 } from '../types';
 
-const TOKEN_KEY = 'zenith_token';
+const TOKEN_KEY = 'moneypline_token';
 
 export function getToken(): string | null {
   return localStorage.getItem(TOKEN_KEY);
@@ -69,7 +69,17 @@ export interface ActivityInput {
 export const api = {
   // Auth
   register: (body: { name: string; email: string; password: string; confirmPassword: string }) =>
-    request<{ token: string; user: User }>('/auth/register', { method: 'POST', body: JSON.stringify(body) }),
+    request<{ requiresVerification: boolean; email: string; message: string }>('/auth/register', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  verifyOtp: (body: { email: string; otp: string }) =>
+    request<{ token: string; user: User }>('/auth/verify-otp', { method: 'POST', body: JSON.stringify(body) }),
+  resendOtp: (body: { email: string }) =>
+    request<{ requiresVerification: boolean; email: string; message: string }>('/auth/resend-otp', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
   login: (body: { email: string; password: string }) =>
     request<{ token: string; user: User }>('/auth/login', { method: 'POST', body: JSON.stringify(body) }),
   me: () => request<{ user: User }>('/auth/me'),

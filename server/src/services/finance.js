@@ -1,38 +1,40 @@
-import db from '../db.js';
+import { userSub, docData, monthKey } from '../store.js';
 import { monthRange, daysInMonth } from '../lib/dates.js';
 
 const round = (n) => Math.round(n * 100) / 100;
 
-export function getStartingBalance(userId, year, month) {
-  const row = db
-    .prepare('SELECT starting_balance FROM monthly_finance WHERE user_id = ? AND year = ? AND month = ?')
-    .get(userId, year, month);
-  return row ? row.starting_balance : null;
+function sortCategories(categories) {
+  return categories.sort(
+    (a, b) =>
+      Number(!!b.is_default) - Number(!!a.is_default) ||
+      String(a.created_at).localeCompare(String(b.created_at))
+  );
 }
 
-export function setStartingBalance(userId, year, month, amount) {
-  const existing = db
-    .prepare('SELECT id FROM monthly_finance WHERE user_id = ? AND year = ? AND month = ?')
-    .get(userId, year, month);
-  if (existing) {
-    db.prepare('UPDATE monthly_finance SET starting_balance = ? WHERE id = ?').run(amount, existing.id);
-  } else {
-    db.prepare(
-      'INSERT INTO monthly_finance (id, user_id, year, month, starting_balance) VALUES (?, ?, ?, ?, ?)'
-    ).run(crypto.randomUUID(), userId, year, month, amount);
-  }
+export async function getStartingBalance(userId, year, month) {
+  const snap = await userSub(userId, 'monthlyFinance').doc(monthKey(year, month)).get();
+  if (!snap.exists) return null;
+  const data = snap.data();
+  return typeof data.starting_balance === 'number' ? data.starting_balance : null;
 }
 
-export function getMonthFinanceSummary(userId, year, month) {
+export async function setStartingBalance(userId, year, month, amount) {
+  await userSub(userId, 'monthlyFinance')
+    .doc(monthKey(year, month))
+    .set({ year, month, starting_balance: amount }, { merge: true });
+}
+
+export async function getMonthFinanceSummary(userId, year, month) {
   const { start, end } = monthRange(year, month);
-  const categories = db
-    .prepare('SELECT * FROM expense_categories WHERE user_id = ? AND active = 1 ORDER BY is_default DESC, created_at ASC')
-    .all(userId);
-  const expenses = db
-    .prepare('SELECT * FROM expenses WHERE user_id = ? AND date >= ? AND date <= ? ORDER BY date DESC, created_at DESC')
-    .all(userId, start, end);
+  const [catSnap, expSnap, startingBalance] = await Promise.all([
+    userSub(userId, 'categories').where('active', '==', true).get(),
+    userSub(userId, 'expenses').where('date', '>=', start).where('date', '<=', end).get(),
+    getStartingBalance(userId, year, month),
+  ]);
 
-  const startingBalance = getStartingBalance(userId, year, month);
+  const categories = sortCategories(catSnap.docs.map(docData));
+  const expenses = expSnap.docs.map(docData);
+
   const starting = startingBalance ?? 0;
 
   let totalSpent = 0;
